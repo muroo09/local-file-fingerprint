@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Local File Fingerprint</title>
+<style>
+:root{color-scheme:dark;--bg:#101721;--card:#1a2431;--muted:#a8b6c8;--ink:#eef5ff;--accent:#72e1ba}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:760px;margin:7vh auto;padding:24px}h1{font-size:clamp(2rem,6vw,3rem);line-height:1.1;margin:0 0 12px}p{color:var(--muted)}section{background:var(--card);padding:24px;border:1px solid #344354;border-radius:16px;margin:24px 0}label{display:block;font-weight:650;margin:16px 0 6px}input,select,button{font:inherit;max-width:100%;border-radius:8px;padding:10px;border:1px solid #607080;background:var(--bg);color:var(--ink)}input[type=text]{width:100%}button{cursor:pointer;margin:10px 8px 0 0;background:var(--accent);color:#10231c;border:0;font-weight:700}button:disabled{opacity:.5;cursor:not-allowed}output{display:block;overflow-wrap:anywhere;background:var(--bg);padding:14px;border-radius:8px;margin:15px 0;min-height:52px;font-family:monospace}a{color:var(--accent)}footer{font-size:.9rem;color:var(--muted)}
+</style>
+</head>
+<body><main>
+<h1>Local File Fingerprint</h1>
+<p>Calculate and compare SHA-256 checksums without transferring your file. No external scripts, analytics, or network requests.</p>
+<section>
+<label for="file">Choose a file (up to 64 MiB)</label><input id="file" type="file">
+<label for="expected">Expected SHA-256 (optional)</label><input id="expected" type="text" spellcheck="false" autocomplete="off" placeholder="64 hexadecimal characters">
+<button id="calculate">Calculate fingerprint</button><button id="test">Run self-test</button>
+<label for="digest">Fingerprint</label><output id="digest" aria-live="polite">No file selected.</output>
+<button id="copy" disabled>Copy fingerprint</button>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<p>Compare with a checksum supplied through a trusted channel. A matching hash alone cannot establish who created a file or whether it is safe. This version reads the complete file into memory and deliberately limits file size.</p>
+<footer>Maintained by Murat Sönmez · <a href="https://github.com/muroo09" rel="noopener noreferrer">GitHub</a> · <a href="https://toolivoz.com" rel="noopener noreferrer">Toolivoz</a></footer>
+</main><script>
+'use strict';
+const byId = id => document.getElementById(id);
+const file = byId('file'), expected = byId('expected'), digest = byId('digest'), status = byId('status'), calc = byId('calculate'), copy = byId('copy'), test = byId('test');
+const max = 64 * 1024 * 1024;
+let current = '';
+async function sha256(bytes) {
+  if (!globalThis.crypto?.subtle) throw new Error('Web Crypto requires a secure browser context (HTTPS or localhost).');
+  const result = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(result), b => b.toString(16).padStart(2,'0')).join('');
+}
+function clearResult() { current = ''; digest.textContent = '—'; status.textContent = ''; copy.disabled = true; }
+file.addEventListener('change', clearResult);
+function compare() {
+  const wanted = expected.value.trim().toLowerCase();
+  if (!current) return;
+  status.textContent = !wanted ? 'Fingerprint calculated.' : !/^[0-9a-f]{64}$/.test(wanted) ? 'Expected SHA-256 must contain exactly 64 hexadecimal characters.' : current === wanted ? 'MATCH: fingerprints are identical.' : 'MISMATCH: fingerprints differ.';
+}
+expected.addEventListener('input', compare);
+calc.addEventListener('click', async () => {
+  clearResult();
+  const chosen = file.files[0];
+  if (!chosen) { status.textContent = 'Choose a file first.'; return; }
+  if (chosen.size > max) { status.textContent = 'File exceeds the 64 MiB limit.'; return; }
+  calc.disabled = file.disabled = test.disabled = true;
+  status.textContent = 'Calculating locally…';
+  try { current = await sha256(await chosen.arrayBuffer()); digest.textContent = current; copy.disabled = false; compare(); }
+  catch (error) { status.textContent = error.message || 'Unable to calculate fingerprint.'; }
+  finally { calc.disabled = file.disabled = test.disabled = false; }
+});
+copy.addEventListener('click', async () => {
+  if (!current) return;
+  try { await navigator.clipboard.writeText(current); status.textContent = 'Copied.'; }
+  catch { status.textContent = 'Clipboard unavailable. Select the fingerprint and copy it manually.'; }
+});
+test.addEventListener('click', async () => {
+  try {
+    const vectors = [['','e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'],['abc','ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad']];
+    const results = await Promise.all(vectors.map(async ([input, expected]) => await sha256(new TextEncoder().encode(input)) === expected));
+    status.textContent = results.every(Boolean) ? 'Self-test passed: 2/2 SHA-256 vectors.' : 'Self-test failed.';
+  } catch (error) { status.textContent = error.message; }
+});
+</script></body></html>
